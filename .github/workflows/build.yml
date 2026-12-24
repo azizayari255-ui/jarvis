@@ -75,6 +75,9 @@ jobs:
               <uses-permission android:name="android.permission.READ_CONTACTS" />
               <queries>
                   <intent>
+                      <action android:name="android.speech.RecognitionService" />
+                  </intent>
+                  <intent>
                       <action android:name="android.intent.action.MAIN" />
                       <category android:name="android.intent.category.LAUNCHER" />
                   </intent>
@@ -137,6 +140,7 @@ jobs:
               private TextView screen;
               private JSONArray history = new JSONArray();
               private String intro = "";
+              private TextView log;
 
               @Override
               protected void onCreate(Bundle state) {
@@ -154,17 +158,47 @@ jobs:
                   screen.setText("Tap the circle and speak");
 
                   Button talk = new Button(this);
-                  talk.setText("JARVIS");
-                  talk.setTextSize(26);
+                  talk.setText("J.A.R.V.I.S.");
+                  talk.setTextSize(17);
                   talk.setTextColor(0xFF8BE9FF);
-                  talk.setLetterSpacing(0.3f);
+                  talk.setLetterSpacing(0.1f);
                   talk.setStateListAnimator(null);
                   talk.setBackground(glow(true));
                   talk.setOnClickListener(v -> listen());
 
-                  int size = (int) (220 * getResources().getDisplayMetrics().density);
-                  page.addView(talk, new LinearLayout.LayoutParams(size, size));
+                  android.widget.TextClock clock = new android.widget.TextClock(this);
+                  clock.setFormat12Hour("h:mm");
+                  clock.setFormat24Hour("HH:mm");
+                  clock.setTextSize(52);
+                  clock.setTextColor(0xFFDDF6FF);
+                  clock.setGravity(Gravity.CENTER);
+                  page.addView(clock);
+                  addHud(page, talk);
                   page.addView(screen);
+                  EditText input = new EditText(this);
+                  input.setHint("Type to Jarvis...");
+                  input.setTextColor(0xFFDDF6FF);
+                  input.setHintTextColor(0xFF5B8294);
+                  input.setBackground(glow(false));
+                  input.setPadding(40, 30, 40, 30);
+                  page.addView(input, new LinearLayout.LayoutParams(-1, -2));
+                  Button send = new Button(this);
+                  send.setText("Send");
+                  send.setTextColor(0xFF8BE9FF);
+                  send.setBackground(glow(false));
+                  send.setOnClickListener(v -> {
+                      String typed = input.getText().toString().trim();
+                      if (typed.isEmpty()) return;
+                      input.setText("");
+                      log.append("You: " + typed + "\n\n");
+                      handle(typed.toLowerCase(Locale.US));
+                  });
+                  page.addView(send, new LinearLayout.LayoutParams(-1, -2));
+                  log = new TextView(this);
+                  log.setTextColor(0xFF9CC7D8);
+                  log.setTextSize(16);
+                  log.setPadding(0, 24, 0, 24);
+                  page.addView(log, new LinearLayout.LayoutParams(-1, -2));
                   android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator
                           .ofFloat(talk, "alpha", 1f, 0.65f);
                   pulse.setDuration(1400);
@@ -275,30 +309,114 @@ jobs:
                   say("Very good, Sir. Voice " + (next + 1) + " of " + list.size());
               }
 
-              private void listen() {
-                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
-                  try {
-                      startActivityForResult(i, 1);
-                  } catch (Exception e) {
-                      say("Voice input is not available on this phone");
+              private void addHud(LinearLayout page, Button centre) {
+                  int w = getResources().getDisplayMetrics().widthPixels - 96;
+                  int node = w / 6;
+                  android.widget.FrameLayout hud = new android.widget.FrameLayout(this);
+                  android.view.View rings = new android.view.View(this) {
+                      @Override
+                      protected void onDraw(android.graphics.Canvas c) {
+                          android.graphics.Paint p = new android.graphics.Paint(1);
+                          p.setStyle(android.graphics.Paint.Style.STROKE);
+                          p.setColor(getPreferences(MODE_PRIVATE).getInt("color", 0xFF22C7F2));
+                          float mid = w / 2f;
+                          p.setStrokeWidth(2);
+                          p.setAlpha(90);
+                          for (int n = 0; n < 8; n++) {
+                              double a = Math.PI * n / 4;
+                              c.drawLine(mid, mid, mid + (float) Math.cos(a) * (w - node) / 2,
+                                      mid + (float) Math.sin(a) * (w - node) / 2, p);
+                          }
+                          c.drawCircle(mid, mid, (w - node) / 2f, p);
+                          p.setStrokeWidth(6);
+                          c.drawArc(mid - w * .25f, mid - w * .25f, mid + w * .25f, mid + w * .25f, 20, 130, false, p);
+                          c.drawArc(mid - w * .25f, mid - w * .25f, mid + w * .25f, mid + w * .25f, 200, 130, false, p);
+                      }
+                  };
+                  hud.addView(rings, new android.widget.FrameLayout.LayoutParams(w, w));
+                  hud.addView(centre, new android.widget.FrameLayout.LayoutParams(w * 2 / 5, w * 2 / 5, Gravity.CENTER));
+                  String[] names = {"DAY", "MUSIC", "VIDEO", "MAP", "APPS", "NOTES", "TORCH", "POWER"};
+                  String[] commands = {"good morning", "resume", "open youtube", "open maps",
+                          "open calendar", "read my notes", "flashlight on", "how much battery"};
+                  boolean[] torch = {false};
+                  for (int n = 0; n < 8; n++) {
+                      String command = commands[n];
+                      Button b = new Button(this);
+                      b.setText(n == 4 ? "DATES" : names[n]);
+                      b.setTextSize(9);
+                      b.setPadding(0, 0, 0, 0);
+                      b.setTextColor(0xFF8BE9FF);
+                      b.setBackground(glow(true));
+                      b.setOnClickListener(v -> {
+                          if (command.startsWith("flashlight")) {
+                              torch[0] = !torch[0];
+                              handle(torch[0] ? "flashlight on" : "flashlight off");
+                          } else {
+                              handle(command);
+                          }
+                      });
+                      android.widget.FrameLayout.LayoutParams at =
+                              new android.widget.FrameLayout.LayoutParams(node, node);
+                      double a = Math.PI * n / 4 - Math.PI / 2;
+                      at.leftMargin = (int) ((w - node) / 2.0 * (1 + Math.cos(a)));
+                      at.topMargin = (int) ((w - node) / 2.0 * (1 + Math.sin(a)));
+                      hud.addView(b, at);
                   }
+                  page.addView(hud, new LinearLayout.LayoutParams(w, w));
               }
 
-              @Override
-              protected void onActivityResult(int request, int result, Intent data) {
-                  super.onActivityResult(request, result, data);
-                  if (request != 1) return;
-                  if (ListenService.running) {
-                      startService(new Intent(this, ListenService.class).setAction("resume"));
+              private android.speech.SpeechRecognizer ears;
+
+              private void listen() {
+                  if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
+                      requestPermissions(new String[] {"android.permission.RECORD_AUDIO"}, 4);
+                      screen.setText("Allow the microphone, then tap again");
+                      return;
                   }
-                  if (result != RESULT_OK || data == null) return;
-                  ArrayList<String> words =
-                          data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
-                  if (words != null && !words.isEmpty()) {
-                      handle(words.get(0).toLowerCase(Locale.US));
+                  if (ListenService.running) {
+                      startService(new Intent(this, ListenService.class).setAction("pause"));
+                      resumeWake = true;
+                  }
+                  if (voice != null) voice.stop();
+                  if (ears != null) ears.destroy();
+                  ears = android.speech.SpeechRecognizer.createSpeechRecognizer(this);
+                  ears.setRecognitionListener(new android.speech.RecognitionListener() {
+                      @Override public void onReadyForSpeech(Bundle b) { screen.setText("Listening..."); }
+                      @Override public void onBeginningOfSpeech() { }
+                      @Override public void onRmsChanged(float level) { }
+                      @Override public void onBufferReceived(byte[] data) { }
+                      @Override public void onEndOfSpeech() { screen.setText("Processing..."); }
+                      @Override public void onPartialResults(Bundle b) { }
+                      @Override public void onEvent(int type, Bundle b) { }
+
+                      @Override
+                      public void onError(int error) {
+                          screen.setText("I did not catch that, Sir. Tap to try again.");
+                          done();
+                      }
+
+                      @Override
+                      public void onResults(Bundle b) {
+                          ArrayList<String> words =
+                                  b.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                          done();
+                          if (words == null || words.isEmpty()) return;
+                          log.append("You: " + words.get(0) + "\n\n");
+                          handle(words.get(0).toLowerCase(Locale.US));
+                      }
+                  });
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
+                  ears.startListening(i);
+              }
+
+              private boolean resumeWake;
+
+              private void done() {
+                  if (resumeWake) {
+                      resumeWake = false;
+                      startService(new Intent(this, ListenService.class).setAction("resume"));
                   }
               }
 
@@ -630,6 +748,7 @@ jobs:
 
               private void say(String text) {
                   screen.setText(text);
+                  if (log != null) log.append("Jarvis: " + text + "\n\n");
                   voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
               }
 
@@ -670,7 +789,10 @@ jobs:
 
               @Override
               public int onStartCommand(Intent intent, int flags, int id) {
-                  if (intent != null && "resume".equals(intent.getAction())) {
+                  if (intent != null && "pause".equals(intent.getAction())) {
+                      handler.removeCallbacksAndMessages(null);
+                      release();
+                  } else if (intent != null && "resume".equals(intent.getAction())) {
                       handler.removeCallbacksAndMessages(null);
                       handler.postDelayed(this::listen, 5000);
                   } else if (!running) {
