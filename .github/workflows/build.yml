@@ -15,6 +15,13 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - uses: actions/cache@v4
+        with:
+          path: jarvis.keystore
+          key: jarvis-keystore-v1
+      - name: Create signing key once
+        run: |
+          test -f jarvis.keystore || keytool -genkeypair -keystore jarvis.keystore -storepass android -keypass android -alias jarvis -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Jarvis"
       - name: Write app files
         run: |
           mkdir -p app/src/main/java/com/example/jarvis
@@ -34,11 +41,19 @@ jobs:
           android {
               namespace 'com.example.jarvis'
               compileSdk 34
+              signingConfigs {
+                  debug {
+                      storeFile rootProject.file('jarvis.keystore')
+                      storePassword 'android'
+                      keyAlias 'jarvis'
+                      keyPassword 'android'
+                  }
+              }
               defaultConfig {
                   applicationId 'com.example.jarvis'
                   minSdk 26
                   targetSdk 34
-                  versionCode 1
+                  versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
                   versionName '1.0'
               }
           }
@@ -57,6 +72,7 @@ jobs:
               <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
               <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
               <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.READ_CONTACTS" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -303,6 +319,7 @@ jobs:
               }
 
               private boolean control(String text) {
+                  if (extras(text)) return true;
                   boolean set = text.startsWith("set ") || text.startsWith("start ");
                   try {
                       if (text.contains("flashlight") || text.contains("torch")) {
@@ -364,6 +381,104 @@ jobs:
                       say("Your phone would not let me do that");
                   }
                   return true;
+              }
+
+              private boolean extras(String text) {
+                  Matcher m = Pattern.compile("^(text|message|sms|send a message to|whatsapp) (.+?) (?:saying|that says) (.+)$")
+                          .matcher(text);
+                  try {
+                      if (text.startsWith("instagram ") || text.startsWith("send on instagram ")) {
+                          String body = text.substring(text.indexOf("instagram ") + 10).replaceFirst("^saying ", "");
+                          say("Choose who to send it to, Sir");
+                          startActivity(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                                  .putExtra(Intent.EXTRA_TEXT, body).setPackage("com.instagram.android"));
+                      } else if (m.find()) {
+                          String[] found = contact(m.group(2));
+                          if (found == null) return true;
+                          if (m.group(1).equals("whatsapp")) {
+                              if (!found[1].startsWith("+")) {
+                                  say("Save that number with its country code first, Sir");
+                                  return true;
+                              }
+                              say("Check the message and press send, Sir");
+                              web("https://wa.me/" + found[1].substring(1) + "?text=", m.group(3));
+                          } else {
+                              say("Check the message and press send, Sir");
+                              startActivity(new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(found[0])))
+                                      .putExtra("sms_body", m.group(3)));
+                          }
+                      } else if (text.startsWith("call ")) {
+                          String who = text.substring(5).trim();
+                          String number = who.replaceAll("[^0-9+]", "");
+                          if (!who.matches("[0-9+ ()-]+")) {
+                              String[] found = contact(who);
+                              if (found == null) return true;
+                              number = found[0];
+                          }
+                          say("Opening the dialer, Sir");
+                          startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number))));
+                      } else if (text.contains("weather in ")) {
+                          weather(text.substring(text.indexOf("weather in ") + 11).trim());
+                      } else {
+                          return false;
+                      }
+                  } catch (Exception e) {
+                      say("I could not do that, Sir. Is the app installed?");
+                  }
+                  return true;
+              }
+
+              private String[] contact(String name) {
+                  if (checkSelfPermission("android.permission.READ_CONTACTS") != 0) {
+                      requestPermissions(new String[] {"android.permission.READ_CONTACTS"}, 3);
+                      say("Allow contacts, then ask me again, Sir");
+                      return null;
+                  }
+                  android.net.Uri list = android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_URI;
+                  String[] columns = {"data1", "data4"};
+                  try (android.database.Cursor c = getContentResolver().query(list, columns,
+                          "display_name LIKE ?", new String[] {"%" + name + "%"}, "display_name")) {
+                      if (c != null && c.moveToFirst()) {
+                          String number = c.getString(0);
+                          String full = c.getString(1);
+                          return new String[] {number, full == null ? number : full};
+                      }
+                  }
+                  say("I found no contact called " + name);
+                  return null;
+              }
+
+              private static JSONObject fetch(String address) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+                  c.setConnectTimeout(15000);
+                  c.setReadTimeout(15000);
+                  try (Scanner sc = new Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A")) {
+                      return new JSONObject(sc.next());
+                  }
+              }
+
+              private void weather(String city) {
+                  screen.setText("Checking the weather...");
+                  new Thread(() -> {
+                      String reply;
+                      try {
+                          JSONObject place = fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="
+                                  + Uri.encode(city)).getJSONArray("results").getJSONObject(0);
+                          JSONObject now = fetch("https://api.open-meteo.com/v1/forecast?latitude="
+                                  + place.getDouble("latitude") + "&longitude=" + place.getDouble("longitude")
+                                  + "&current=temperature_2m,weather_code").getJSONObject("current");
+                          int code = now.getInt("weather_code");
+                          String sky = code == 0 ? "clear" : code <= 3 ? "cloudy" : code <= 48 ? "foggy"
+                                  : code <= 67 ? "rainy" : code <= 77 ? "snowy" : code <= 82 ? "showery"
+                                  : code <= 86 ? "snowy" : "stormy";
+                          reply = "In " + place.getString("name") + " it is " + sky + ", "
+                                  + Math.round(now.getDouble("temperature_2m")) + " degrees Celsius, Sir";
+                      } catch (Exception e) {
+                          reply = "I could not get the weather, Sir";
+                      }
+                      String answer = reply;
+                      runOnUiThread(() -> say(answer));
+                  }).start();
               }
 
               private void web(String start, String query) {
