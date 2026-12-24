@@ -146,6 +146,7 @@ jobs:
               private TextView status;
               private String tongue;
               private boolean foreign;
+              private boolean talking;
               private TextView log;
 
               @Override
@@ -172,9 +173,34 @@ jobs:
                   core.setColors(new int[] {0xFFFFFFFF, getPreferences(MODE_PRIVATE).getInt("color", 0xFF22C7F2), 0xFF050B14});
                   orb.setBackground(core);
                   orb.setOnClickListener(v -> listen());
-                  LinearLayout.LayoutParams round = new LinearLayout.LayoutParams((int) (150 * dp), (int) (150 * dp));
-                  round.setMargins(0, 48, 0, 24);
-                  page.addView(orb, round);
+                                    android.widget.FrameLayout reactor = new android.widget.FrameLayout(this);
+                  int tint = getPreferences(MODE_PRIVATE).getInt("color", 0xFF22C7F2);
+                  for (int n = 0; n < 3; n++) {
+                      float inset = (8 + n * 14) * dp;
+                      android.view.View ring = new android.view.View(this) {
+                          @Override
+                          protected void onDraw(android.graphics.Canvas c) {
+                              android.graphics.Paint p = new android.graphics.Paint(1);
+                              p.setStyle(android.graphics.Paint.Style.STROKE);
+                              p.setStrokeWidth(3 * dp);
+                              p.setColor(tint);
+                              c.drawArc(inset, inset, getWidth() - inset, getHeight() - inset, 0, 100, false, p);
+                              c.drawArc(inset, inset, getWidth() - inset, getHeight() - inset, 160, 140, false, p);
+                          }
+                      };
+                      android.animation.ObjectAnimator spin = android.animation.ObjectAnimator
+                              .ofFloat(ring, "rotation", 0f, n == 1 ? -360f : 360f);
+                      spin.setDuration(5000 + n * 3000);
+                      spin.setRepeatCount(-1);
+                      spin.setInterpolator(new android.view.animation.LinearInterpolator());
+                      spin.start();
+                      reactor.addView(ring, new android.widget.FrameLayout.LayoutParams(-1, -1));
+                  }
+                  reactor.addView(orb, new android.widget.FrameLayout.LayoutParams(
+                          (int) (120 * dp), (int) (120 * dp), Gravity.CENTER));
+                  page.addView(reactor, new LinearLayout.LayoutParams((int) (230 * dp), (int) (230 * dp)));
+                  page.setAlpha(0f);
+                  page.animate().alpha(1f).setDuration(1500);
                   android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(orb, "alpha", 1f, 0.7f);
                   pulse.setDuration(1400);
                   pulse.setRepeatCount(-1);
@@ -253,6 +279,16 @@ jobs:
 
                   voice = new TextToSpeech(this, status -> {
                       if (status != TextToSpeech.SUCCESS) return;
+                      voice.setOnUtteranceProgressListener(new android.speech.tts.UtteranceProgressListener() {
+                          @Override public void onStart(String id) { }
+                          @Override public void onError(String id) { }
+                          @Override
+                          public void onDone(String id) {
+                              runOnUiThread(() -> {
+                                  if (talking && hasWindowFocus()) listen();
+                              });
+                          }
+                      });
                       voice.setLanguage(Locale.UK);
                       voice.setPitch(0.82f);
                       voice.setSpeechRate(0.95f);
@@ -480,7 +516,8 @@ jobs:
 
                       @Override
                       public void onError(int error) {
-                          screen.setText("I did not catch that, Sir. Tap to try again.");
+                          talking = false;
+                          screen.setText("STANDING BY");
                           done();
                       }
 
@@ -491,6 +528,13 @@ jobs:
                           done();
                           if (words == null || words.isEmpty()) return;
                           log.append("You: " + words.get(0) + "\n\n");
+                          String heard = words.get(0).toLowerCase(Locale.US);
+                          if (heard.equals("stop") || heard.equals("thank you") || heard.equals("that's all")) {
+                              talking = false;
+                              say("Very good, Sir");
+                              return;
+                          }
+                          talking = true;
                           handle(words.get(0).toLowerCase(Locale.US));
                       }
                   });
