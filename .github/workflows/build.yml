@@ -46,6 +46,7 @@ jobs:
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -83,12 +84,22 @@ jobs:
           import android.widget.TextView;
           import java.text.SimpleDateFormat;
           import java.util.ArrayList;
+          import android.app.AlertDialog;
+          import android.widget.EditText;
+          import android.widget.ScrollView;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.util.Scanner;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
           import java.util.Date;
           import java.util.Locale;
 
           public class MainActivity extends Activity {
               private TextToSpeech voice;
               private TextView screen;
+              private JSONArray history = new JSONArray();
 
               @Override
               protected void onCreate(Bundle state) {
@@ -109,7 +120,14 @@ jobs:
 
                   page.addView(screen);
                   page.addView(talk);
-                  setContentView(page);
+                  Button key = new Button(this);
+                  key.setText("Set AI key");
+                  key.setOnClickListener(v -> askKey());
+                  page.addView(key);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.setFillViewport(true);
+                  scroll.addView(page);
+                  setContentView(scroll);
 
                   voice = new TextToSpeech(this, status -> {
                       if (status == TextToSpeech.SUCCESS) voice.setLanguage(Locale.US);
@@ -140,7 +158,7 @@ jobs:
               }
 
               private void handle(String text) {
-                  if (text.contains("time")) {
+                  if (text.contains("what time") || text.contains("the time is it")) {
                       say("It is " + new SimpleDateFormat("h:mm a", Locale.US).format(new Date()));
                   } else if (text.startsWith("open ")) {
                       openApp(text.substring(5).trim());
@@ -148,10 +166,10 @@ jobs:
                       String number = text.replaceAll("[^0-9+]", "");
                       say("Opening the dialer");
                       startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number)));
-                  } else if (text.contains("hello")) {
+                  } else if (text.equals("hello")) {
                       say("Hello. How can I help?");
                   } else {
-                      say("I heard " + text + ", but I can't do that yet");
+                      ask(text);
                   }
               }
 
@@ -168,6 +186,68 @@ jobs:
                   }
                   say("I could not find " + name);
               }
+
+                  private void askKey() {
+                      EditText box = new EditText(this);
+                      box.setHint("Paste your Gemini API key");
+                      new AlertDialog.Builder(this).setTitle("AI key").setView(box)
+                          .setPositiveButton("Save", (d, w) -> {
+                              getPreferences(MODE_PRIVATE).edit()
+                                      .putString("key", box.getText().toString().trim()).apply();
+                              say("Key saved");
+                          }).setNegativeButton("Cancel", null).show();
+                  }
+
+                  private static JSONObject message(String role, String text) throws Exception {
+                      return new JSONObject().put("role", role)
+                              .put("parts", new JSONArray().put(new JSONObject().put("text", text)));
+                  }
+
+                  private void ask(String question) {
+                      String key = getPreferences(MODE_PRIVATE).getString("key", "");
+                      if (key.isEmpty()) {
+                          say("Please tap Set AI key first");
+                          return;
+                      }
+                      screen.setText("Thinking...");
+                      new Thread(() -> {
+                          String reply;
+                          try {
+                              JSONObject mine = message("user", question);
+                              JSONArray all = new JSONArray(history.toString()).put(mine);
+                              JSONObject body = new JSONObject().put("contents", all)
+                                      .put("system_instruction", new JSONObject().put("parts",
+                                              new JSONArray().put(new JSONObject().put("text",
+                                              "You are Jarvis, a voice assistant. Answer briefly in plain spoken English."))));
+                              HttpURLConnection c = (HttpURLConnection) new URL(
+                                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+                                      .openConnection();
+                              c.setConnectTimeout(15000);
+                              c.setReadTimeout(30000);
+                              c.setRequestProperty("Content-Type", "application/json");
+                              c.setRequestProperty("x-goog-api-key", key);
+                              c.setDoOutput(true);
+                              c.getOutputStream().write(body.toString().getBytes("UTF-8"));
+                              int code = c.getResponseCode();
+                              if (code != 200) {
+                                  reply = "The AI service returned error " + code;
+                              } else {
+                                  InputStream in = c.getInputStream();
+                                  Scanner sc = new Scanner(in, "UTF-8").useDelimiter("\\A");
+                                  reply = new JSONObject(sc.next()).getJSONArray("candidates")
+                                          .getJSONObject(0).getJSONObject("content")
+                                          .getJSONArray("parts").getJSONObject(0).getString("text");
+                                  all.put(message("model", reply));
+                                  while (all.length() > 10) all.remove(0);
+                                  history = all;
+                              }
+                          } catch (Exception e) {
+                              reply = "I could not reach the AI";
+                          }
+                          String answer = reply;
+                          runOnUiThread(() -> say(answer));
+                      }).start();
+                  }
 
               private void say(String text) {
                   screen.setText(text);
