@@ -36,11 +36,15 @@ jobs:
               compileSdk 34
               defaultConfig {
                   applicationId 'com.example.jarvis'
-                  minSdk 24
+                  minSdk 26
                   targetSdk 34
                   versionCode 1
                   versionName '1.0'
               }
+          }
+                    dependencies {
+              implementation 'net.java.dev.jna:jna:5.13.0@aar'
+              implementation 'com.alphacephei:vosk-android:0.3.47@aar'
           }
           EOF
 
@@ -48,6 +52,11 @@ jobs:
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
               <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
+              <uses-permission android:name="android.permission.RECORD_AUDIO" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -59,7 +68,10 @@ jobs:
               </queries>
               <application android:label="Jarvis"
                   android:theme="@android:style/Theme.Material.NoActionBar">
-                  <activity android:name=".MainActivity" android:exported="true">
+                  <service android:name=".ListenService" android:exported="false"
+                      android:foregroundServiceType="microphone" />
+                  <activity android:name=".MainActivity" android:exported="true"
+                      android:launchMode="singleTop">
                       <intent-filter>
                           <action android:name="android.intent.action.MAIN" />
                           <category android:name="android.intent.category.LAUNCHER" />
@@ -132,6 +144,10 @@ jobs:
                   key.setText("Set AI key");
                   key.setOnClickListener(v -> askKey());
                   page.addView(key);
+                  Button wake = new Button(this);
+                  wake.setText("Hey Jarvis: on / off");
+                  wake.setOnClickListener(v -> toggleWake());
+                  page.addView(wake);
                   ScrollView scroll = new ScrollView(this);
                   scroll.setFillViewport(true);
                   scroll.addView(page);
@@ -140,6 +156,31 @@ jobs:
                   voice = new TextToSpeech(this, status -> {
                       if (status == TextToSpeech.SUCCESS) voice.setLanguage(Locale.US);
                   });
+                  if (getIntent().getBooleanExtra("wake", false)) listen();
+              }
+
+              @Override
+              protected void onNewIntent(Intent intent) {
+                  super.onNewIntent(intent);
+                  if (intent.getBooleanExtra("wake", false)) listen();
+              }
+
+              private void toggleWake() {
+                  if (ListenService.running) {
+                      stopService(new Intent(this, ListenService.class));
+                      say("Hey Jarvis is off");
+                  } else if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
+                      requestPermissions(new String[] {"android.permission.RECORD_AUDIO",
+                              "android.permission.POST_NOTIFICATIONS"}, 2);
+                      screen.setText("Allow the permissions, then tap again");
+                  } else if (!android.provider.Settings.canDrawOverlays(this)) {
+                      screen.setText("Allow Jarvis to display over other apps, then tap again");
+                      startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                  } else {
+                      startForegroundService(new Intent(this, ListenService.class));
+                      say("Hey Jarvis is on");
+                  }
               }
 
               private void listen() {
@@ -157,7 +198,11 @@ jobs:
               @Override
               protected void onActivityResult(int request, int result, Intent data) {
                   super.onActivityResult(request, result, data);
-                  if (request != 1 || result != RESULT_OK || data == null) return;
+                  if (request != 1) return;
+                  if (ListenService.running) {
+                      startService(new Intent(this, ListenService.class).setAction("resume"));
+                  }
+                  if (result != RESULT_OK || data == null) return;
                   ArrayList<String> words =
                           data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
                   if (words != null && !words.isEmpty()) {
@@ -345,6 +390,103 @@ jobs:
               }
           }
           EOF
+          cat > app/src/main/java/com/example/jarvis/ListenService.java <<'EOF'
+          package com.example.jarvis;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.Service;
+          import android.content.Intent;
+          import android.os.Handler;
+          import android.os.IBinder;
+          import android.os.Looper;
+          import org.vosk.Model;
+          import org.vosk.Recognizer;
+          import org.vosk.android.RecognitionListener;
+          import org.vosk.android.SpeechService;
+          import org.vosk.android.StorageService;
+
+          public class ListenService extends Service implements RecognitionListener {
+              static boolean running;
+              private final Handler handler = new Handler(Looper.getMainLooper());
+              private Model model;
+              private SpeechService speech;
+
+              @Override
+              public IBinder onBind(Intent intent) {
+                  return null;
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int id) {
+                  if (intent != null && "resume".equals(intent.getAction())) {
+                      handler.removeCallbacksAndMessages(null);
+                      handler.postDelayed(this::listen, 5000);
+                  } else if (!running) {
+                      running = true;
+                      getSystemService(NotificationManager.class).createNotificationChannel(
+                              new NotificationChannel("wake", "Hey Jarvis",
+                                      NotificationManager.IMPORTANCE_LOW));
+                      startForeground(1, new Notification.Builder(this, "wake")
+                              .setContentTitle("Jarvis is listening")
+                              .setSmallIcon(android.R.drawable.ic_btn_speak_now).build());
+                      StorageService.unpack(this, "model-en-us", "model", loaded -> {
+                          model = loaded;
+                          listen();
+                      }, error -> stopSelf());
+                  }
+                  return START_NOT_STICKY;
+              }
+
+              private void listen() {
+                  if (!running || model == null || speech != null) return;
+                  try {
+                      speech = new SpeechService(
+                              new Recognizer(model, 16000f, "[\"hey jarvis\", \"[unk]\"]"), 16000f);
+                      speech.startListening(this);
+                  } catch (Exception e) {
+                      stopSelf();
+                  }
+              }
+
+              private void release() {
+                  if (speech != null) {
+                      speech.stop();
+                      speech.shutdown();
+                      speech = null;
+                  }
+              }
+
+              private void check(String heard) {
+                  if (speech == null || heard == null || !heard.contains("hey jarvis")) return;
+                  release();
+                  handler.postDelayed(this::listen, 30000);
+                  startActivity(new Intent(this, MainActivity.class).putExtra("wake", true)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+              }
+
+              @Override public void onPartialResult(String text) { check(text); }
+              @Override public void onResult(String text) { check(text); }
+              @Override public void onFinalResult(String text) { }
+              @Override public void onError(Exception e) { stopSelf(); }
+              @Override public void onTimeout() { }
+
+              @Override
+              public void onDestroy() {
+                  running = false;
+                  handler.removeCallbacksAndMessages(null);
+                  release();
+                  super.onDestroy();
+              }
+          }
+          EOF
+
+          mkdir -p app/src/main/assets
+          curl -fsSL -o model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q model.zip
+          mv vosk-model-small-en-us-0.15 app/src/main/assets/model-en-us
+          echo jarvis-1 > app/src/main/assets/model-en-us/uuid
       - name: Build APK
         run: gradle :app:assembleDebug
       - name: Publish APK
