@@ -136,6 +136,7 @@ jobs:
               private TextToSpeech voice;
               private TextView screen;
               private JSONArray history = new JSONArray();
+              private String intro = "";
 
               @Override
               protected void onCreate(Bundle state) {
@@ -240,7 +241,7 @@ jobs:
                   if (circle) d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
                   else d.setCornerRadius(60);
                   d.setColor(circle ? 0xFF0B2233 : 0xFF0A1724);
-                  d.setStroke(circle ? 14 : 3, 0xFF22C7F2);
+                  d.setStroke(circle ? 14 : 3, getPreferences(MODE_PRIVATE).getInt("color", 0xFF22C7F2));
                   return d;
               }
 
@@ -320,6 +321,7 @@ jobs:
 
               private boolean control(String text) {
                   if (extras(text)) return true;
+                  if (helpers(text)) return true;
                   boolean set = text.startsWith("set ") || text.startsWith("start ");
                   try {
                       if (text.contains("flashlight") || text.contains("torch")) {
@@ -379,6 +381,62 @@ jobs:
                       }
                   } catch (Exception e) {
                       say("Your phone would not let me do that");
+                  }
+                  return true;
+              }
+
+              private boolean helpers(String text) {
+                  android.content.SharedPreferences saved = getPreferences(MODE_PRIVATE);
+                  Matcher m = Pattern.compile("^remind me to (.+) at (\\d{1,2})(?:[: ](\\d{2}))? *(a\\.?m\\.?|p\\.?m\\.?)?$")
+                          .matcher(text);
+                  int battery = ((android.os.BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(4);
+                  if (m.find()) {
+                      int hour = Integer.parseInt(m.group(2));
+                      if (m.group(4) != null) hour = hour % 12 + (m.group(4).startsWith("p") ? 12 : 0);
+                      say("I will remind you at that time, Sir");
+                      startActivity(new Intent(AlarmClock.ACTION_SET_ALARM)
+                              .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                              .putExtra(AlarmClock.EXTRA_MINUTES, m.group(3) == null ? 0 : Integer.parseInt(m.group(3)))
+                              .putExtra(AlarmClock.EXTRA_MESSAGE, m.group(1)));
+                  } else if (text.startsWith("remember ")) {
+                      saved.edit().putString("memory", saved.getString("memory", "") + text.substring(9) + ". ").apply();
+                      say("I will remember that, Sir");
+                  } else if (text.equals("forget everything")) {
+                      saved.edit().remove("memory").apply();
+                      history = new JSONArray();
+                      say("Forgotten, Sir");
+                  } else if (text.startsWith("note ")) {
+                      String note = text.substring(5).replaceFirst("^that ", "");
+                      saved.edit().putString("notes", saved.getString("notes", "") + note + ". ").apply();
+                      say("Noted, Sir");
+                  } else if (text.equals("read my notes")) {
+                      say(saved.getString("notes", "You have no notes, Sir"));
+                  } else if (text.equals("clear my notes")) {
+                      saved.edit().remove("notes").apply();
+                      say("Notes cleared, Sir");
+                  } else if (text.contains("my battery") || text.contains("how much battery")) {
+                      say("Your battery is at " + battery + " percent, Sir");
+                  } else if (text.startsWith("my city is ")) {
+                      saved.edit().putString("city", text.substring(11)).apply();
+                      say("City saved, Sir");
+                  } else if (text.equals("good morning")) {
+                      String hello = "Good morning, Sir. It is "
+                              + new SimpleDateFormat("EEEE, MMMM d", Locale.US).format(new Date())
+                              + ". Battery at " + battery + " percent. ";
+                      String city = saved.getString("city", "");
+                      if (city.isEmpty()) {
+                          say(hello + "Tell me your city for the weather");
+                      } else {
+                          intro = hello;
+                          weather(city);
+                      }
+                  } else if (text.startsWith("theme ")) {
+                      int color = text.endsWith("red") ? 0xFFFF4D4D : text.endsWith("green") ? 0xFF35E08A
+                              : text.endsWith("gold") ? 0xFFFFC53D : 0xFF22C7F2;
+                      saved.edit().putInt("color", color).apply();
+                      recreate();
+                  } else {
+                      return false;
                   }
                   return true;
               }
@@ -476,7 +534,8 @@ jobs:
                       } catch (Exception e) {
                           reply = "I could not get the weather, Sir";
                       }
-                      String answer = reply;
+                      String answer = intro + reply;
+                      intro = "";
                       runOnUiThread(() -> say(answer));
                   }).start();
               }
@@ -537,7 +596,8 @@ jobs:
                               JSONObject body = new JSONObject().put("contents", all)
                                       .put("system_instruction", new JSONObject().put("parts",
                                               new JSONArray().put(new JSONObject().put("text",
-                                              "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English."))));
+                                              "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English. Facts the user asked you to remember: "
+                                        + getPreferences(MODE_PRIVATE).getString("memory", "")))));
                               HttpURLConnection c = (HttpURLConnection) new URL(
                                       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                                       .openConnection();
