@@ -87,6 +87,12 @@ jobs:
               </queries>
               <application android:label="Jarvis"
                   android:theme="@android:style/Theme.Material.NoActionBar">
+                  <receiver android:name=".TalkWidget" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                      </intent-filter>
+                      <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_info" />
+                  </receiver>
                   <service android:name=".ListenService" android:exported="false"
                       android:foregroundServiceType="microphone" />
                   <activity android:name=".MainActivity" android:exported="true"
@@ -578,6 +584,7 @@ jobs:
                       look(text);
                       return true;
                   }
+                  if (custom(text)) return true;
                   if (extras(text)) return true;
                   if (routines(text)) return true;
                   if (helpers(text)) return true;
@@ -864,24 +871,25 @@ jobs:
                                               new JSONArray().put(new JSONObject().put("text",
                                               "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English. If the user wants a phone action, reply with only DO: followed by one command, in exactly one of these forms: flashlight on, flashlight off, set a timer for N minutes, set an alarm for H MM am, remind me to X at H MM pm, open APP, play X, pause, resume, next song, directions to X, weather in CITY, call NAME, text NAME saying X, whatsapp NAME saying X, note X, read my notes, how much battery, news, study mode, goodnight. Only do this for what the user clearly asks or implies. Reply in the language with code " + getPreferences(MODE_PRIVATE).getString("lang", "en-US") + " but keep DO commands in English. Facts the user asked you to remember: "
                                         + getPreferences(MODE_PRIVATE).getString("memory", "")))));
-                              HttpURLConnection c = (HttpURLConnection) new URL(
-                                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
-                                      .openConnection();
-                              c.setConnectTimeout(15000);
-                              c.setReadTimeout(30000);
-                              c.setRequestProperty("Content-Type", "application/json");
-                              c.setRequestProperty("x-goog-api-key", key);
-                              c.setDoOutput(true);
-                              c.getOutputStream().write(body.toString().getBytes("UTF-8"));
+                              body.put("tools", new JSONArray().put(new JSONObject().put("google_search", new JSONObject())));
+                              HttpURLConnection c = post(key, body);
+                              if (c.getResponseCode() != 200) {
+                                  body.remove("tools");
+                                  c = post(key, body);
+                              }
                               int code = c.getResponseCode();
                               if (code != 200) {
                                   reply = "The AI service returned error " + code;
                               } else {
                                   InputStream in = c.getInputStream();
                                   Scanner sc = new Scanner(in, "UTF-8").useDelimiter("\\A");
-                                  reply = new JSONObject(sc.next()).getJSONArray("candidates")
+                                  JSONArray parts = new JSONObject(sc.next()).getJSONArray("candidates")
                                           .getJSONObject(0).getJSONObject("content")
-                                          .getJSONArray("parts").getJSONObject(0).getString("text");
+                                          .getJSONArray("parts");
+                                  reply = "";
+                                  for (int n = 0; n < parts.length(); n++) {
+                                      reply += parts.getJSONObject(n).optString("text");
+                                  }
                                   mine.put("parts", message("user", question).getJSONArray("parts"));
                               all.put(message("model", reply));
                                   while (all.length() > 10) all.remove(0);
@@ -1010,6 +1018,37 @@ jobs:
                   }).start();
               }
 
+              private HttpURLConnection post(String key, JSONObject body) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(
+                          "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
+                          .openConnection();
+                  c.setConnectTimeout(15000);
+                  c.setReadTimeout(30000);
+                  c.setRequestProperty("Content-Type", "application/json");
+                  c.setRequestProperty("x-goog-api-key", key);
+                  c.setDoOutput(true);
+                  c.getOutputStream().write(body.toString().getBytes("UTF-8"));
+                  return c;
+              }
+
+              private boolean custom(String text) {
+                  android.content.SharedPreferences saved = getPreferences(MODE_PRIVATE);
+                  if (text.startsWith("when i say ") && text.contains(" do ")) {
+                      int at = text.indexOf(" do ");
+                      saved.edit().putString("routine:" + text.substring(11, at), text.substring(at + 4)).apply();
+                      say("Routine saved, Sir");
+                      return true;
+                  }
+                  String steps = saved.getString("routine:" + text, "");
+                  if (steps.isEmpty()) return false;
+                  String[] list = steps.split(" and ");
+                  for (int n = 0; n < list.length; n++) {
+                      String step = list[n].trim();
+                      if (!step.equals(text)) screen.postDelayed(() -> act(step), n * 2500L);
+                  }
+                  return true;
+              }
+
               private void act(String command) {
                   if (control(command)) return;
                   if (command.startsWith("open ")) openApp(command.substring(5).trim());
@@ -1132,6 +1171,45 @@ jobs:
                   handler.removeCallbacksAndMessages(null);
                   release();
                   super.onDestroy();
+              }
+          }
+          EOF
+
+          mkdir -p app/src/main/res/xml app/src/main/res/layout
+
+          cat > app/src/main/res/xml/widget_info.xml <<'EOF'
+          <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+              android:minWidth="110dp" android:minHeight="40dp"
+              android:initialLayout="@layout/widget" />
+          EOF
+
+          cat > app/src/main/res/layout/widget.xml <<'EOF'
+          <TextView xmlns:android="http://schemas.android.com/apk/res/android"
+              android:id="@android:id/text1"
+              android:layout_width="match_parent" android:layout_height="match_parent"
+              android:gravity="center" android:background="#0B2233"
+              android:text="J.A.R.V.I.S." android:textColor="#8BE9FF" android:textSize="18sp" />
+          EOF
+
+          cat > app/src/main/java/com/example/jarvis/TalkWidget.java <<'EOF'
+          package com.example.jarvis;
+
+          import android.app.PendingIntent;
+          import android.appwidget.AppWidgetManager;
+          import android.appwidget.AppWidgetProvider;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.widget.RemoteViews;
+
+          public class TalkWidget extends AppWidgetProvider {
+              @Override
+              public void onUpdate(Context context, AppWidgetManager manager, int[] ids) {
+                  Intent open = new Intent(context, MainActivity.class).putExtra("wake", true)
+                          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                  RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget);
+                  views.setOnClickPendingIntent(android.R.id.text1, PendingIntent.getActivity(context, 1, open,
+                          PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT));
+                  manager.updateAppWidget(ids, views);
               }
           }
           EOF
