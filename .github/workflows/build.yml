@@ -130,16 +130,30 @@ jobs:
                   page.setPadding(48, 48, 48, 48);
 
                   screen = new TextView(this);
-                  screen.setTextSize(22);
+                  screen.setTextSize(20);
+                  screen.setTextColor(0xFFDDF6FF);
+                  screen.setPadding(0, 48, 0, 48);
                   screen.setGravity(Gravity.CENTER);
-                  screen.setText("Tap and say: time, open camera, or call 123");
+                  screen.setText("Tap the circle and speak");
 
                   Button talk = new Button(this);
-                  talk.setText("Talk to Jarvis");
+                  talk.setText("JARVIS");
+                  talk.setTextSize(26);
+                  talk.setTextColor(0xFF8BE9FF);
+                  talk.setLetterSpacing(0.3f);
+                  talk.setStateListAnimator(null);
+                  talk.setBackground(glow(true));
                   talk.setOnClickListener(v -> listen());
 
+                  int size = (int) (220 * getResources().getDisplayMetrics().density);
+                  page.addView(talk, new LinearLayout.LayoutParams(size, size));
                   page.addView(screen);
-                  page.addView(talk);
+                  android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator
+                          .ofFloat(talk, "alpha", 1f, 0.65f);
+                  pulse.setDuration(1400);
+                  pulse.setRepeatCount(-1);
+                  pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                  pulse.start();
                   Button key = new Button(this);
                   key.setText("Set AI key");
                   key.setOnClickListener(v -> askKey());
@@ -148,13 +162,35 @@ jobs:
                   wake.setText("Hey Jarvis: on / off");
                   wake.setOnClickListener(v -> toggleWake());
                   page.addView(wake);
+                  Button tone = new Button(this);
+                  tone.setText("Change voice");
+                  tone.setOnClickListener(v -> changeVoice());
+                  page.addView(tone);
+                  for (Button b : new Button[] {key, wake, tone}) {
+                      b.setTextColor(0xFF8BE9FF);
+                      b.setBackground(glow(false));
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
+                      p.topMargin = 24;
+                      b.setLayoutParams(p);
+                  }
                   ScrollView scroll = new ScrollView(this);
                   scroll.setFillViewport(true);
+                  scroll.setBackgroundColor(0xFF050B14);
                   scroll.addView(page);
                   setContentView(scroll);
 
                   voice = new TextToSpeech(this, status -> {
-                      if (status == TextToSpeech.SUCCESS) voice.setLanguage(Locale.US);
+                      if (status != TextToSpeech.SUCCESS) return;
+                      voice.setLanguage(Locale.UK);
+                      voice.setPitch(0.82f);
+                      voice.setSpeechRate(0.95f);
+                      String saved = getPreferences(MODE_PRIVATE).getString("voice", "en-gb-x-rjs-local");
+                      for (android.speech.tts.Voice v : britishVoices()) {
+                          if (v.getName().equals(saved)) voice.setVoice(v);
+                      }
+                      if (!getIntent().getBooleanExtra("wake", false)) {
+                          say("At your service, Sir. All systems are ready.");
+                      }
                   });
                   if (getIntent().getBooleanExtra("wake", false)) listen();
               }
@@ -179,8 +215,47 @@ jobs:
                               Uri.parse("package:" + getPackageName())));
                   } else {
                       startForegroundService(new Intent(this, ListenService.class));
-                      say("Hey Jarvis is on");
+                      say("I am listening for you, Sir");
                   }
+              }
+
+              private android.graphics.drawable.GradientDrawable glow(boolean circle) {
+                  android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+                  if (circle) d.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                  else d.setCornerRadius(60);
+                  d.setColor(circle ? 0xFF0B2233 : 0xFF0A1724);
+                  d.setStroke(circle ? 14 : 3, 0xFF22C7F2);
+                  return d;
+              }
+
+              private ArrayList<android.speech.tts.Voice> britishVoices() {
+                  ArrayList<android.speech.tts.Voice> list = new ArrayList<>();
+                  try {
+                      for (android.speech.tts.Voice v : voice.getVoices()) {
+                          if (v.getLocale().getCountry().equals("GB") && !v.isNetworkConnectionRequired()) {
+                              list.add(v);
+                          }
+                      }
+                  } catch (Exception e) {
+                      list.clear();
+                  }
+                  list.sort((a, b) -> a.getName().compareTo(b.getName()));
+                  return list;
+              }
+
+              private void changeVoice() {
+                  ArrayList<android.speech.tts.Voice> list = britishVoices();
+                  if (list.isEmpty()) {
+                      say("No British voice is installed on this phone");
+                      return;
+                  }
+                  int next = 0;
+                  for (int n = 0; n < list.size(); n++) {
+                      if (list.get(n).equals(voice.getVoice())) next = (n + 1) % list.size();
+                  }
+                  voice.setVoice(list.get(next));
+                  getPreferences(MODE_PRIVATE).edit().putString("voice", list.get(next).getName()).apply();
+                  say("Very good, Sir. Voice " + (next + 1) + " of " + list.size());
               }
 
               private void listen() {
@@ -221,7 +296,7 @@ jobs:
                       say("Opening the dialer");
                       startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number)));
                   } else if (text.equals("hello")) {
-                      say("Hello. How can I help?");
+                      say("Hello, Sir. How may I help?");
                   } else {
                       ask(text);
                   }
@@ -347,7 +422,7 @@ jobs:
                               JSONObject body = new JSONObject().put("contents", all)
                                       .put("system_instruction", new JSONObject().put("parts",
                                               new JSONArray().put(new JSONObject().put("text",
-                                              "You are Jarvis, a voice assistant. Answer briefly in plain spoken English."))));
+                                              "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English."))));
                               HttpURLConnection c = (HttpURLConnection) new URL(
                                       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
                                       .openConnection();
