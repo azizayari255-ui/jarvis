@@ -47,6 +47,7 @@ jobs:
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
               <uses-permission android:name="android.permission.INTERNET" />
+              <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
               <queries>
                   <intent>
                       <action android:name="android.intent.action.MAIN" />
@@ -93,6 +94,13 @@ jobs:
           import java.util.Scanner;
           import org.json.JSONArray;
           import org.json.JSONObject;
+          import android.hardware.camera2.CameraCharacteristics;
+          import android.hardware.camera2.CameraManager;
+          import android.media.AudioManager;
+          import android.provider.AlarmClock;
+          import android.view.KeyEvent;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
           import java.util.Date;
           import java.util.Locale;
 
@@ -158,6 +166,7 @@ jobs:
               }
 
               private void handle(String text) {
+                  if (control(text)) return;
                   if (text.contains("what time") || text.contains("the time is it")) {
                       say("It is " + new SimpleDateFormat("h:mm a", Locale.US).format(new Date()));
                   } else if (text.startsWith("open ")) {
@@ -171,6 +180,81 @@ jobs:
                   } else {
                       ask(text);
                   }
+              }
+
+              private boolean control(String text) {
+                  boolean set = text.startsWith("set ") || text.startsWith("start ");
+                  try {
+                      if (text.contains("flashlight") || text.contains("torch")) {
+                          boolean on = !text.contains("off");
+                          CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+                          for (String id : cm.getCameraIdList()) {
+                              if (Boolean.TRUE.equals(cm.getCameraCharacteristics(id)
+                                      .get(CameraCharacteristics.FLASH_INFO_AVAILABLE))) {
+                                  cm.setTorchMode(id, on);
+                                  say(on ? "Flashlight on" : "Flashlight off");
+                                  return true;
+                              }
+                          }
+                          say("I found no flashlight");
+                      } else if (set && text.contains("timer")) {
+                          Matcher m = Pattern.compile("(\\d+)[ -]*(hour|minute|second)").matcher(text);
+                          int seconds = 0;
+                          while (m.find()) {
+                              int unit = m.group(2).equals("hour") ? 3600 : m.group(2).equals("minute") ? 60 : 1;
+                              seconds += Integer.parseInt(m.group(1)) * unit;
+                          }
+                          if (seconds == 0) {
+                              say("Say, for example, set a timer for 5 minutes");
+                          } else {
+                              say("Starting the timer");
+                              startActivity(new Intent(AlarmClock.ACTION_SET_TIMER)
+                                      .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
+                                      .putExtra(AlarmClock.EXTRA_SKIP_UI, true));
+                          }
+                      } else if (set && text.contains("alarm")) {
+                          Matcher m = Pattern.compile("(\\d{1,2})(?:[: ]?(\\d{2}))?\\s*(a\\.?m|p\\.?m)?").matcher(text);
+                          if (!m.find()) {
+                              say("Say, for example, set an alarm for 7 30 AM");
+                              return true;
+                          }
+                          int hour = Integer.parseInt(m.group(1));
+                          int minute = m.group(2) == null ? 0 : Integer.parseInt(m.group(2));
+                          if (m.group(3) != null) hour = hour % 12 + (m.group(3).startsWith("p") ? 12 : 0);
+                          say(String.format(Locale.US, "Setting an alarm for %d:%02d", hour, minute));
+                          startActivity(new Intent(AlarmClock.ACTION_SET_ALARM)
+                                  .putExtra(AlarmClock.EXTRA_HOUR, hour)
+                                  .putExtra(AlarmClock.EXTRA_MINUTES, minute));
+                      } else if (text.startsWith("play ")) {
+                          say("Searching YouTube");
+                          web("https://www.youtube.com/results?search_query=", text.substring(5));
+                      } else if (text.startsWith("directions to ") || text.startsWith("navigate to ")) {
+                          say("Opening directions");
+                          web("https://www.google.com/maps/dir/?api=1&destination=", text.substring(text.indexOf(" to ") + 4));
+                      } else if (text.equals("pause") || text.equals("pause music")) {
+                          media(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                      } else if (text.equals("resume") || text.equals("resume music")) {
+                          media(KeyEvent.KEYCODE_MEDIA_PLAY);
+                      } else if (text.equals("next song")) {
+                          media(KeyEvent.KEYCODE_MEDIA_NEXT);
+                      } else {
+                          return false;
+                      }
+                  } catch (Exception e) {
+                      say("Your phone would not let me do that");
+                  }
+                  return true;
+              }
+
+              private void web(String start, String query) {
+                  startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(start + Uri.encode(query))));
+              }
+
+              private void media(int code) {
+                  AudioManager audio = (AudioManager) getSystemService(AUDIO_SERVICE);
+                  audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+                  audio.dispatchMediaKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+                  screen.setText("Done");
               }
 
               private void openApp(String name) {
