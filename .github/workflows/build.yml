@@ -140,95 +140,116 @@ jobs:
               private TextView screen;
               private JSONArray history = new JSONArray();
               private String intro = "";
+              private String photo;
+              private Uri shot;
+              private Button orb;
+              private TextView status;
+              private String tongue;
+              private boolean foreign;
               private TextView log;
 
               @Override
               protected void onCreate(Bundle state) {
                   super.onCreate(state);
-                  LinearLayout page = new LinearLayout(this);
-                  page.setOrientation(LinearLayout.VERTICAL);
-                  page.setGravity(Gravity.CENTER);
-                  page.setPadding(48, 48, 48, 48);
-
-                  screen = new TextView(this);
-                  screen.setTextSize(20);
-                  screen.setTextColor(0xFFDDF6FF);
-                  screen.setPadding(0, 48, 0, 48);
-                  screen.setGravity(Gravity.CENTER);
-                  screen.setText("Tap the circle and speak");
-
-                  Button talk = new Button(this);
-                  talk.setText("J.A.R.V.I.S.");
-                  talk.setTextSize(17);
-                  talk.setTextColor(0xFF8BE9FF);
-                  talk.setLetterSpacing(0.1f);
-                  talk.setStateListAnimator(null);
-                  talk.setBackground(glow(true));
-                  talk.setOnClickListener(v -> listen());
-
+                  LinearLayout page = column();
+                  page.setPadding(32, 72, 32, 32);
+                  page.addView(label("J.A.R.V.I.S.  MOBILE COMMAND", 11));
                   android.widget.TextClock clock = new android.widget.TextClock(this);
-                  clock.setFormat12Hour("h:mm");
-                  clock.setFormat24Hour("HH:mm");
-                  clock.setTextSize(52);
-                  clock.setTextColor(0xFFDDF6FF);
+                  clock.setFormat12Hour("h:mm:ss");
+                  clock.setFormat24Hour("HH:mm:ss");
+                  clock.setTextSize(24);
+                  clock.setTextColor(0xFF8BE9FF);
                   clock.setGravity(Gravity.CENTER);
                   page.addView(clock);
-                  addHud(page, talk);
+
+                  orb = new Button(this);
+                  orb.setStateListAnimator(null);
+                  android.graphics.drawable.GradientDrawable core = new android.graphics.drawable.GradientDrawable();
+                  core.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                  core.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+                  float dp = getResources().getDisplayMetrics().density;
+                  core.setGradientRadius(75 * dp);
+                  core.setColors(new int[] {0xFFFFFFFF, getPreferences(MODE_PRIVATE).getInt("color", 0xFF22C7F2), 0xFF050B14});
+                  orb.setBackground(core);
+                  orb.setOnClickListener(v -> listen());
+                  LinearLayout.LayoutParams round = new LinearLayout.LayoutParams((int) (150 * dp), (int) (150 * dp));
+                  round.setMargins(0, 48, 0, 24);
+                  page.addView(orb, round);
+                  android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator.ofFloat(orb, "alpha", 1f, 0.7f);
+                  pulse.setDuration(1400);
+                  pulse.setRepeatCount(-1);
+                  pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
+                  pulse.start();
+
+                  screen = label("STANDING BY", 13);
+                  screen.setMaxLines(2);
                   page.addView(screen);
+                  log = label("[ JARVIS ONLINE ]\n[ SAY \"HEY JARVIS\" ]\n\n", 14);
+                  log.setGravity(Gravity.BOTTOM);
+                  ScrollView history = new ScrollView(this);
+                  history.setBackground(glow(false));
+                  history.setPadding(32, 24, 32, 24);
+                  history.addView(log);
+                  log.addTextChangedListener(new android.text.TextWatcher() {
+                      public void beforeTextChanged(CharSequence t, int a, int b, int c) { }
+                      public void onTextChanged(CharSequence t, int a, int b, int c) { }
+                      public void afterTextChanged(android.text.Editable t) {
+                          history.post(() -> history.fullScroll(ScrollView.FOCUS_DOWN));
+                      }
+                  });
+                  page.addView(history, new LinearLayout.LayoutParams(-1, (int) (170 * dp)));
+
                   EditText input = new EditText(this);
-                  input.setHint("Type to Jarvis...");
+                  input.setHint("Type a command...");
                   input.setTextColor(0xFFDDF6FF);
                   input.setHintTextColor(0xFF5B8294);
                   input.setBackground(glow(false));
-                  input.setPadding(40, 30, 40, 30);
-                  page.addView(input, new LinearLayout.LayoutParams(-1, -2));
-                  Button send = new Button(this);
-                  send.setText("Send");
-                  send.setTextColor(0xFF8BE9FF);
-                  send.setBackground(glow(false));
-                  send.setOnClickListener(v -> {
+                  input.setPadding(32, 24, 32, 24);
+                  LinearLayout entry = new LinearLayout(this);
+                  entry.addView(input, new LinearLayout.LayoutParams(0, -2, 1));
+                  entry.addView(tile("SEND", () -> {
                       String typed = input.getText().toString().trim();
                       if (typed.isEmpty()) return;
                       input.setText("");
                       log.append("You: " + typed + "\n\n");
                       handle(typed.toLowerCase(Locale.US));
-                  });
-                  page.addView(send, new LinearLayout.LayoutParams(-1, -2));
-                  log = new TextView(this);
-                  log.setTextColor(0xFF9CC7D8);
-                  log.setTextSize(16);
-                  log.setPadding(0, 24, 0, 24);
-                  page.addView(log, new LinearLayout.LayoutParams(-1, -2));
-                  android.animation.ObjectAnimator pulse = android.animation.ObjectAnimator
-                          .ofFloat(talk, "alpha", 1f, 0.65f);
-                  pulse.setDuration(1400);
-                  pulse.setRepeatCount(-1);
-                  pulse.setRepeatMode(android.animation.ValueAnimator.REVERSE);
-                  pulse.start();
-                  Button key = new Button(this);
-                  key.setText("Set AI key");
-                  key.setOnClickListener(v -> askKey());
-                  page.addView(key);
-                  Button wake = new Button(this);
-                  wake.setText("Hey Jarvis: on / off");
-                  wake.setOnClickListener(v -> toggleWake());
-                  page.addView(wake);
-                  Button tone = new Button(this);
-                  tone.setText("Change voice");
-                  tone.setOnClickListener(v -> changeVoice());
-                  page.addView(tone);
-                  for (Button b : new Button[] {key, wake, tone}) {
-                      b.setTextColor(0xFF8BE9FF);
-                      b.setBackground(glow(false));
-                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-                      p.topMargin = 24;
-                      b.setLayoutParams(p);
-                  }
+                  }), new LinearLayout.LayoutParams((int) (70 * dp), -2));
+                  entry.addView(tile("MIC", this::listen), new LinearLayout.LayoutParams((int) (60 * dp), -2));
+                  page.addView(entry);
+
+                  status = label("", 14);
+                  status.setBackground(glow(false));
+                  status.setPadding(24, 32, 24, 32);
+                  page.addView(status);
+                  page.addView(row(tile("WEATHER", () -> handle("good morning")),
+                          tile("NEWS", () -> handle("news"))));
+                  page.addView(row(tile("CAMERA", () -> look("What is this? Translate any text into English.")),
+                          tile("NOTES", () -> handle("read my notes"))));
+                  page.addView(row(tile("CHAT", () -> input.requestFocus()),
+                          tile("+ EVENT", () -> {
+                              try {
+                                  startActivity(new Intent(Intent.ACTION_INSERT,
+                                          android.provider.CalendarContract.Events.CONTENT_URI));
+                              } catch (Exception e) {
+                                  say("I found no calendar app, Sir");
+                              }
+                          }),
+                          tile("TOOLS", this::tools),
+                          tile("CAL", () -> openApp("calendar"))));
+
                   ScrollView scroll = new ScrollView(this);
                   scroll.setFillViewport(true);
                   scroll.setBackgroundColor(0xFF050B14);
                   scroll.addView(page);
                   setContentView(scroll);
+                  if (getPreferences(MODE_PRIVATE).getBoolean("autowake", true)) {
+                      if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
+                          requestPermissions(new String[] {"android.permission.RECORD_AUDIO",
+                                  "android.permission.POST_NOTIFICATIONS"}, 5);
+                      } else {
+                          startForegroundService(new Intent(this, ListenService.class));
+                      }
+                  }
 
                   voice = new TextToSpeech(this, status -> {
                       if (status != TextToSpeech.SUCCESS) return;
@@ -252,9 +273,72 @@ jobs:
                   if (intent.getBooleanExtra("wake", false)) listen();
               }
 
+              private LinearLayout column() {
+                  LinearLayout c = new LinearLayout(this);
+                  c.setOrientation(LinearLayout.VERTICAL);
+                  c.setGravity(Gravity.CENTER_HORIZONTAL);
+                  return c;
+              }
+
+              private TextView label(String text, int size) {
+                  TextView t = new TextView(this);
+                  t.setText(text);
+                  t.setTextSize(size);
+                  t.setTextColor(0xFF9CDDF0);
+                  t.setGravity(Gravity.CENTER);
+                  t.setPadding(0, 12, 0, 12);
+                  return t;
+              }
+
+              private Button tile(String name, Runnable action) {
+                  Button b = new Button(this);
+                  b.setText(name);
+                  b.setTextSize(12);
+                  b.setTextColor(0xFF8BE9FF);
+                  b.setBackground(glow(false));
+                  b.setMinWidth(0);
+                  b.setMinimumWidth(0);
+                  b.setOnClickListener(v -> action.run());
+                  return b;
+              }
+
+              private LinearLayout row(Button... buttons) {
+                  LinearLayout line = new LinearLayout(this);
+                  for (Button b : buttons) {
+                      LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, -2, 1);
+                      p.setMargins(6, 12, 6, 0);
+                      line.addView(b, p);
+                  }
+                  return line;
+              }
+
+              private void tools() {
+                  String[] names = {"Set AI key", "Hey Jarvis on / off", "Change voice", "Change language"};
+                  new AlertDialog.Builder(this).setItems(names, (d, which) -> {
+                      if (which == 0) askKey();
+                      else if (which == 1) toggleWake();
+                      else if (which == 2) changeVoice();
+                      else {
+                          String now = getPreferences(MODE_PRIVATE).getString("lang", "en-US");
+                          String next = now.equals("en-US") ? "fr-FR" : now.equals("fr-FR") ? "ar-SA" : "en-US";
+                          getPreferences(MODE_PRIVATE).edit().putString("lang", next).apply();
+                          say("Language: " + Locale.forLanguageTag(next).getDisplayLanguage(Locale.US));
+                      }
+                  }).show();
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int request, String[] names, int[] results) {
+                  super.onRequestPermissionsResult(request, names, results);
+                  if (request == 5 && checkSelfPermission("android.permission.RECORD_AUDIO") == 0) {
+                      startForegroundService(new Intent(this, ListenService.class));
+                  }
+              }
+
               private void toggleWake() {
                   if (ListenService.running) {
                       stopService(new Intent(this, ListenService.class));
+                      getPreferences(MODE_PRIVATE).edit().putBoolean("autowake", false).apply();
                       say("Hey Jarvis is off");
                   } else if (checkSelfPermission("android.permission.RECORD_AUDIO") != 0) {
                       requestPermissions(new String[] {"android.permission.RECORD_AUDIO",
@@ -266,6 +350,7 @@ jobs:
                               Uri.parse("package:" + getPackageName())));
                   } else {
                       startForegroundService(new Intent(this, ListenService.class));
+                      getPreferences(MODE_PRIVATE).edit().putBoolean("autowake", true).apply();
                       say("I am listening for you, Sir");
                   }
               }
@@ -383,7 +468,11 @@ jobs:
                   ears.setRecognitionListener(new android.speech.RecognitionListener() {
                       @Override public void onReadyForSpeech(Bundle b) { screen.setText("Listening..."); }
                       @Override public void onBeginningOfSpeech() { }
-                      @Override public void onRmsChanged(float level) { }
+                      @Override public void onRmsChanged(float level) {
+                          float grow = 1 + Math.max(0, level) / 50;
+                          orb.setScaleX(grow);
+                          orb.setScaleY(grow);
+                      }
                       @Override public void onBufferReceived(byte[] data) { }
                       @Override public void onEndOfSpeech() { screen.setText("Processing..."); }
                       @Override public void onPartialResults(Bundle b) { }
@@ -407,13 +496,16 @@ jobs:
                   });
                   Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                   i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE,
+                          getPreferences(MODE_PRIVATE).getString("lang", "en-US"));
                   ears.startListening(i);
               }
 
               private boolean resumeWake;
 
               private void done() {
+                  orb.setScaleX(1);
+                  orb.setScaleY(1);
                   if (resumeWake) {
                       resumeWake = false;
                       startService(new Intent(this, ListenService.class).setAction("resume"));
@@ -438,7 +530,12 @@ jobs:
               }
 
               private boolean control(String text) {
+                  if (text.equals("what is this") || text.equals("what's this") || text.equals("look at this")) {
+                      look(text);
+                      return true;
+                  }
                   if (extras(text)) return true;
+                  if (routines(text)) return true;
                   if (helpers(text)) return true;
                   boolean set = text.startsWith("set ") || text.startsWith("start ");
                   try {
@@ -702,19 +799,26 @@ jobs:
                   private void ask(String question) {
                       String key = getPreferences(MODE_PRIVATE).getString("key", "");
                       if (key.isEmpty()) {
+                          photo = null;
                           say("Please tap Set AI key first");
                           return;
                       }
                       screen.setText("Thinking...");
+                  String image = photo;
+                  photo = null;
                       new Thread(() -> {
                           String reply;
                           try {
                               JSONObject mine = message("user", question);
+                          if (image != null) {
+                              mine.getJSONArray("parts").put(new JSONObject().put("inline_data",
+                                      new JSONObject().put("mime_type", "image/jpeg").put("data", image)));
+                          }
                               JSONArray all = new JSONArray(history.toString()).put(mine);
                               JSONObject body = new JSONObject().put("contents", all)
                                       .put("system_instruction", new JSONObject().put("parts",
                                               new JSONArray().put(new JSONObject().put("text",
-                                              "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English. If the user wants a phone action, reply with only DO: followed by one command, in exactly one of these forms: flashlight on, flashlight off, set a timer for N minutes, set an alarm for H MM am, remind me to X at H MM pm, open APP, play X, pause, resume, next song, directions to X, weather in CITY, call NAME, text NAME saying X, whatsapp NAME saying X, note X, read my notes, how much battery. Only do this for what the user clearly asks or implies. Facts the user asked you to remember: "
+                                              "You are Jarvis, a calm and polite British butler-style voice assistant with light dry wit. Address the user as Sir. Answer briefly in plain spoken English. If the user wants a phone action, reply with only DO: followed by one command, in exactly one of these forms: flashlight on, flashlight off, set a timer for N minutes, set an alarm for H MM am, remind me to X at H MM pm, open APP, play X, pause, resume, next song, directions to X, weather in CITY, call NAME, text NAME saying X, whatsapp NAME saying X, note X, read my notes, how much battery, news, study mode, goodnight. Only do this for what the user clearly asks or implies. Reply in the language with code " + getPreferences(MODE_PRIVATE).getString("lang", "en-US") + " but keep DO commands in English. Facts the user asked you to remember: "
                                         + getPreferences(MODE_PRIVATE).getString("memory", "")))));
                               HttpURLConnection c = (HttpURLConnection) new URL(
                                       "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent")
@@ -734,7 +838,8 @@ jobs:
                                   reply = new JSONObject(sc.next()).getJSONArray("candidates")
                                           .getJSONObject(0).getJSONObject("content")
                                           .getJSONArray("parts").getJSONObject(0).getString("text");
-                                  all.put(message("model", reply));
+                                  mine.put("parts", message("user", question).getJSONArray("parts"));
+                              all.put(message("model", reply));
                                   while (all.length() > 10) all.remove(0);
                                   history = all;
                               }
@@ -743,11 +848,123 @@ jobs:
                           }
                           String answer = reply.trim();
                           runOnUiThread(() -> {
-                              if (answer.startsWith("DO:")) act(answer.substring(3).trim().toLowerCase(Locale.US));
-                              else say(answer);
+                              if (image == null && answer.startsWith("DO:")) act(answer.substring(3).trim().toLowerCase(Locale.US));
+                              else {
+                                  String lang = getPreferences(MODE_PRIVATE).getString("lang", "en-US");
+                                  tongue = lang.equals("en-US") ? null : lang;
+                                  say(answer);
+                              }
                           });
                       }).start();
                   }
+
+              private String lookFor;
+
+              private void look(String question) {
+                  lookFor = question;
+                  try {
+                      shot = getContentResolver().insert(
+                              android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                              new android.content.ContentValues());
+                      startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                              .putExtra(android.provider.MediaStore.EXTRA_OUTPUT, shot), 7);
+                  } catch (Exception e) {
+                      say("I could not open the camera, Sir");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  super.onActivityResult(request, result, data);
+                  if (request != 7 || shot == null) return;
+                  try {
+                      if (result == RESULT_OK) {
+                          android.graphics.BitmapFactory.Options small = new android.graphics.BitmapFactory.Options();
+                          small.inSampleSize = 3;
+                          android.graphics.Bitmap picture;
+                          try (InputStream in = getContentResolver().openInputStream(shot)) {
+                              picture = android.graphics.BitmapFactory.decodeStream(in, null, small);
+                          }
+                          java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                          picture.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out);
+                          photo = android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP);
+                          ask(lookFor);
+                      }
+                      getContentResolver().delete(shot, null, null);
+                  } catch (Exception e) {
+                      say("I could not read the photo, Sir");
+                  }
+              }
+
+              private boolean routines(String text) {
+                  if (text.equals("news") || text.equals("read the news") || text.equals("what's the news")) {
+                      news();
+                  } else if (text.equals("study mode")) {
+                      say("Study mode, Sir. Twenty five minutes of focus.");
+                      startActivity(new Intent(AlarmClock.ACTION_SET_TIMER)
+                              .putExtra(AlarmClock.EXTRA_LENGTH, 1500)
+                              .putExtra(AlarmClock.EXTRA_SKIP_UI, true));
+                      screen.postDelayed(() -> web("https://www.youtube.com/results?search_query=", "focus music"), 3000);
+                  } else if (text.equals("goodnight") || text.equals("good night")) {
+                      control("flashlight off");
+                      media(KeyEvent.KEYCODE_MEDIA_PAUSE);
+                      say("Goodnight, Sir. Sleep well.");
+                  } else {
+                      return false;
+                  }
+                  return true;
+              }
+
+              private void news() {
+                  screen.setText("Getting the headlines...");
+                  new Thread(() -> {
+                      String reply;
+                      try {
+                          HttpURLConnection c = (HttpURLConnection) new URL(
+                                  "https://feeds.bbci.co.uk/news/world/rss.xml").openConnection();
+                          c.setConnectTimeout(15000);
+                          c.setReadTimeout(15000);
+                          try (Scanner sc = new Scanner(c.getInputStream(), "UTF-8").useDelimiter("\\A")) {
+                              String[] items = sc.next().split("<item>");
+                              StringBuilder all = new StringBuilder("The headlines from BBC News, Sir. ");
+                              for (int n = 1; n < items.length && n <= 5; n++) {
+                                  Matcher m = Pattern.compile("<title>(?:<!\\[CDATA\\[)?(.*?)(?:\\]\\]>)?</title>")
+                                          .matcher(items[n]);
+                                  if (m.find()) all.append(m.group(1)).append(". ");
+                              }
+                              reply = all.toString();
+                          }
+                      } catch (Exception e) {
+                          reply = "I could not get the news, Sir";
+                      }
+                      String answer = reply;
+                      runOnUiThread(() -> say(answer));
+                  }).start();
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  if (status == null) return;
+                  int battery = ((android.os.BatteryManager) getSystemService(BATTERY_SERVICE)).getIntProperty(4);
+                  String base = "BATTERY " + battery + "%";
+                  status.setText(base);
+                  String city = getPreferences(MODE_PRIVATE).getString("city", "");
+                  if (city.isEmpty()) return;
+                  new Thread(() -> {
+                      try {
+                          JSONObject place = fetch("https://geocoding-api.open-meteo.com/v1/search?count=1&name="
+                                  + Uri.encode(city)).getJSONArray("results").getJSONObject(0);
+                          double degrees = fetch("https://api.open-meteo.com/v1/forecast?latitude="
+                                  + place.getDouble("latitude") + "&longitude=" + place.getDouble("longitude")
+                                  + "&current=temperature_2m").getJSONObject("current").getDouble("temperature_2m");
+                          String line = base + "  |  " + city.toUpperCase(Locale.US) + " " + Math.round(degrees) + "°C";
+                          runOnUiThread(() -> status.setText(line));
+                      } catch (Exception e) {
+                          runOnUiThread(() -> status.setText(base));
+                      }
+                  }).start();
+              }
 
               private void act(String command) {
                   if (control(command)) return;
@@ -757,6 +974,18 @@ jobs:
 
               private void say(String text) {
                   screen.setText(text);
+                  if (tongue != null) {
+                      voice.setLanguage(Locale.forLanguageTag(tongue));
+                      tongue = null;
+                      foreign = true;
+                  } else if (foreign) {
+                      foreign = false;
+                      voice.setLanguage(Locale.UK);
+                      String mine = getPreferences(MODE_PRIVATE).getString("voice", "en-gb-x-rjs-local");
+                      for (android.speech.tts.Voice v : britishVoices()) {
+                          if (v.getName().equals(mine)) voice.setVoice(v);
+                      }
+                  }
                   if (log != null) log.append("Jarvis: " + text + "\n\n");
                   voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
               }
