@@ -1,0 +1,191 @@
+name: Build Jarvis
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Write app files
+        run: |
+          mkdir -p app/src/main/java/com/example/jarvis
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          include ':app'
+          EOF
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'com.example.jarvis'
+              compileSdk 34
+              defaultConfig {
+                  applicationId 'com.example.jarvis'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode 1
+                  versionName '1.0'
+              }
+          }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <queries>
+                  <intent>
+                      <action android:name="android.intent.action.MAIN" />
+                      <category android:name="android.intent.category.LAUNCHER" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.TTS_SERVICE" />
+                  </intent>
+              </queries>
+              <application android:label="Jarvis"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/com/example/jarvis/MainActivity.java <<'EOF'
+          package com.example.jarvis;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.content.pm.ResolveInfo;
+          import android.net.Uri;
+          import android.os.Bundle;
+          import android.speech.RecognizerIntent;
+          import android.speech.tts.TextToSpeech;
+          import android.view.Gravity;
+          import android.widget.Button;
+          import android.widget.LinearLayout;
+          import android.widget.TextView;
+          import java.text.SimpleDateFormat;
+          import java.util.ArrayList;
+          import java.util.Date;
+          import java.util.Locale;
+
+          public class MainActivity extends Activity {
+              private TextToSpeech voice;
+              private TextView screen;
+
+              @Override
+              protected void onCreate(Bundle state) {
+                  super.onCreate(state);
+                  LinearLayout page = new LinearLayout(this);
+                  page.setOrientation(LinearLayout.VERTICAL);
+                  page.setGravity(Gravity.CENTER);
+                  page.setPadding(48, 48, 48, 48);
+
+                  screen = new TextView(this);
+                  screen.setTextSize(22);
+                  screen.setGravity(Gravity.CENTER);
+                  screen.setText("Tap and say: time, open camera, or call 123");
+
+                  Button talk = new Button(this);
+                  talk.setText("Talk to Jarvis");
+                  talk.setOnClickListener(v -> listen());
+
+                  page.addView(screen);
+                  page.addView(talk);
+                  setContentView(page);
+
+                  voice = new TextToSpeech(this, status -> {
+                      if (status == TextToSpeech.SUCCESS) voice.setLanguage(Locale.US);
+                  });
+              }
+
+              private void listen() {
+                  Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                          RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                  i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US");
+                  try {
+                      startActivityForResult(i, 1);
+                  } catch (Exception e) {
+                      say("Voice input is not available on this phone");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int request, int result, Intent data) {
+                  super.onActivityResult(request, result, data);
+                  if (request != 1 || result != RESULT_OK || data == null) return;
+                  ArrayList<String> words =
+                          data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                  if (words != null && !words.isEmpty()) {
+                      handle(words.get(0).toLowerCase(Locale.US));
+                  }
+              }
+
+              private void handle(String text) {
+                  if (text.contains("time")) {
+                      say("It is " + new SimpleDateFormat("h:mm a", Locale.US).format(new Date()));
+                  } else if (text.startsWith("open ")) {
+                      openApp(text.substring(5).trim());
+                  } else if (text.startsWith("call ")) {
+                      String number = text.replaceAll("[^0-9+]", "");
+                      say("Opening the dialer");
+                      startActivity(new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + number)));
+                  } else if (text.contains("hello")) {
+                      say("Hello. How can I help?");
+                  } else {
+                      say("I heard " + text + ", but I can't do that yet");
+                  }
+              }
+
+              private void openApp(String name) {
+                  Intent find = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                  for (ResolveInfo app : getPackageManager().queryIntentActivities(find, 0)) {
+                      String label = app.loadLabel(getPackageManager()).toString();
+                      if (label.toLowerCase(Locale.US).contains(name)) {
+                          say("Opening " + label);
+                          startActivity(getPackageManager()
+                                  .getLaunchIntentForPackage(app.activityInfo.packageName));
+                          return;
+                      }
+                  }
+                  say("I could not find " + name);
+              }
+
+              private void say(String text) {
+                  screen.setText(text);
+                  voice.speak(text, TextToSpeech.QUEUE_FLUSH, null, "jarvis");
+              }
+
+              @Override
+              protected void onDestroy() {
+                  voice.shutdown();
+                  super.onDestroy();
+              }
+          }
+          EOF
+      - name: Build APK
+        run: gradle :app:assembleDebug
+      - name: Publish APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk jarvis.apk
+          gh release create "v$GITHUB_RUN_NUMBER" jarvis.apk --repo "$GITHUB_REPOSITORY" --title "Jarvis $GITHUB_RUN_NUMBER" --notes "Jarvis app"
